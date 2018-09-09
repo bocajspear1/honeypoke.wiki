@@ -1,0 +1,1 @@
+Setup ElasticSearch and Kibana for use with HoneyPoke.
