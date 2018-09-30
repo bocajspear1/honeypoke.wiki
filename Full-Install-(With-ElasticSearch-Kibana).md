@@ -89,7 +89,7 @@ Restart nginx with `service nginx restart`.
 
 From [here](ElasticSearch-and-Kibana-Setup).
 
-We need to set an index to make sure the geo-location data is properly dealt with. Access the Kibana interface and go to the `Dev Console`. Run the following in the console:
+We need to set an index to make sure the geo-location data is properly dealt with. Access the Kibana interface (at `https://<YOUR_DOMAIN_HERE>`) and go to the `Dev Console`. Run the following in the console:
 ```
 {
   "mappings": {
@@ -103,6 +103,22 @@ We need to set an index to make sure the geo-location data is properly dealt wit
   }
 }
 ```
+### Firewall
+To protect this server, set the following firewall rules. These will allow only the necessary ports to be accessed.
+```
+iptables -I INPUT 1 -m state --state ESTABLISHED,RELATED -j ACCEPT
+iptables -A INPUT -p tcp --dport <SSH_PORT> -j ACCEPT
+iptables -I INPUT 3 -s <HONEYPOKE_IP> -p tcp --dport <ES_PORT> -j ACCEPT # This is for HoneyPoke servers to access ElasticSearch
+iptables -A INPUT -p tcp --dport 443 -j ACCEPT
+iptables -A INPUT -p tcp --dport 80 -j ACCEPT
+iptables -A INPUT -i lo -j ACCEPT
+iptables -A INPUT -j DROP
+ip6tables -P INPUT DROP # We don't need IPv6
+```
+
+Save with `service netfilter-persistent save`
+
+> Be sure to save!!!!!!
 
 # HoneyPoke Server
 
@@ -124,7 +140,7 @@ Install most dependencies from apt:
 apt-get install python3-pip python3-dev libpcap-dev tmux git build-essential
 ```
 
-Install `libmaxminddb` using https://github.com/maxmind/libmaxminddb.
+Install `libmaxminddb` using the instructions from https://github.com/maxmind/libmaxminddb. (This library is required to speed up the IP to geo-location conversion)
 
 ## 3. Getting HoneyPoke
 
@@ -143,7 +159,11 @@ cp config.json.default config.json
 ```
 
 Edit the config with the following:
-*
+* Set the ElasticSearch logger `active` to `true` to use it. You'll probably want to disable the file logger (set it to `false`.
+* Configure the `server` key to reflect the location of the ElasticSearch/Kibana server. (If using SSL and Let's Encrypt, be sure to use the domain name).
+* Set the `ignore_watch` to the IP of the ElasticSearch/Kibana server to keep connections going there from being logged as missed ports.
+* Set `ssh_port` to the port you chose for SSH. This also keeps your SSH server from being picked up as a missed port.
+* If you want, edit the ports.
 
 ### Prepare the Environment
 Set the proper permissions for the `large` and `log` directories. These will store larger/binary files and logs respectively. `logs` is important as it contains the file `missed.json` which stores what ports are being missed by HonePoke and how many times they have been requested.
@@ -157,4 +177,38 @@ By default, a ports use SSL, so you'll need to generate a SSL certificate. A sel
 ```
 openssl req -new -x509 -days 365 -nodes -out honeypoke_cert.pem -keyout honeypoke_key.pem
 ```
+### Disable systemd-resolved:
 
+`systemd-resolved` is used by systemd to cache DNS requests, and annoyingly is listening on port 53, even on a server instances (why?). We'll need to get rid of this.
+
+```
+sudo service systemd-resolved stop
+sudo systemctl disable systemd-resolved
+vi /etc/resolv.conf # Set your nameservers yourself
+```
+## 3. Start HoneyPoke
+
+For the sake of debugging, I usually run HoneyPoke in a `tmux` instance and detach when I'm done. This allows me to easily see errors without having HoneyPoke stop when I disconnected from the server.
+
+Run `tmux`:
+```
+tmux
+```
+You'll get a new console.
+
+Run HoneyPoke:
+```
+sudo python3 start.py --config config.json
+```
+
+If your getting "port in use" errors, be sure nothing is listening on those ports (did you change for ssh port? etc.). Also, this can mean the port is still being used for a dead connection. If you wait, these will go away. Check port info with `netstat`.
+
+If you set your ElasticSearch config wrong, you'll get errors when something touches HoneyPoke, so stick around to verify there are no errors.
+
+Detach `tmux` using `Ctrl-b d`.
+
+# Finishing Up
+
+To view data in Kibana, you need to configure it with the index. Do this by going to `Management > Index Patterns > Create Index Pattern`. In the text box, put `honeypoke*` and select it in the list below. Then press next. Set the time field name to `time`, then press `Create index pattern`. Look at Kibana docs to see how to use it for cool visualizations and graphs.
+
+Enjoy your honeypot!
